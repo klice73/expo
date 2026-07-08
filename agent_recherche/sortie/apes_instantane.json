@@ -1,0 +1,82 @@
+{
+  "version": "APES-auto-20260708-1141",
+  "horodatage": "2026-07-08T11:41:51.467145+00:00",
+  "p_e": 0.4179,
+  "ic_bas": 0.15,
+  "ic_haut": 0.686,
+  "p_base": 0.4167,
+  "p_contexte": 0.7088,
+  "p_dynamique": 0.3,
+  "p_catalyseur": 0.0573,
+  "poetics_global": 73.27,
+  "variables_utilisees": {
+    "indice_esg": 0.65,
+    "action_juridique": 0.62,
+    "mobilisation_citoyenne": 0.68,
+    "couverture_mediatique": 0.78,
+    "pression_internationale": 0.48,
+    "vulnerabilite_politique": 0.7,
+    "opinion_publique": 0.65,
+    "urgence_percue": 0.8,
+    "identite_territoriale": 0.68,
+    "legitimite_institutionnelle": 0.22,
+    "capacite_autoformation": 0.68,
+    "election_prochaine": 0.0
+  },
+  "variables_mises_a_jour": [],
+  "variables_reportees": [
+    "indice_esg",
+    "action_juridique",
+    "mobilisation_citoyenne",
+    "couverture_mediatique",
+    "pression_internationale",
+    "vulnerabilite_politique",
+    "opinion_publique",
+    "urgence_percue",
+    "identite_territoriale",
+    "legitimite_institutionnelle",
+    "capacite_autoformation",
+    "election_prochaine"
+  ],
+  "detail_contexte": {
+    "intercept_b0": -1.4972,
+    "facteur_echelle": 0.4425,
+    "somme_lineaire": 4.909,
+    "somme_interactions": 0.4852,
+    "predicteur_lineaire": 5.3942,
+    "logit": 0.8897,
+    "contributions_variables": {
+      "indice_esg": 0.52,
+      "action_juridique": 0.744,
+      "mobilisation_citoyenne": 0.612,
+      "couverture_mediatique": 0.546,
+      "pression_internationale": 0.288,
+      "vulnerabilite_politique": 0.56,
+      "opinion_publique": 0.325,
+      "urgence_percue": 0.48,
+      "identite_territoriale": 0.34,
+      "legitimite_institutionnelle": 0.154,
+      "capacite_autoformation": 0.34
+    },
+    "contributions_interactions": [
+      {
+        "paire": "action_juridique x couverture_mediatique",
+        "contribution": 0.1934
+      },
+      {
+        "paire": "mobilisation_citoyenne x opinion_publique",
+        "contribution": 0.1326
+      },
+      {
+        "paire": "mobilisation_citoyenne x couverture_mediatique",
+        "contribution": 0.1591
+      },
+      {
+        "paire": "vulnerabilite_politique x election_prochaine",
+        "contribution": 0.0
+      }
+    ]
+  },
+  "provenance": {},
+  "notes": ""
+}

@@ -1,0 +1,10 @@
+# Sorties generees a l'execution (jamais versionnees).
+sortie/agent_recherche.db
+sortie/resultats.csv
+
+# Artefacts Python.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
