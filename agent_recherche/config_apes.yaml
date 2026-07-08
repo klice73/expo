@@ -1,0 +1,203 @@
+# =============================================================================
+# CONFIGURATION APES (Analyse Probabiliste des Evenements Sociaux)
+# Calibration issue de APES ALGORITHME v1.8.0 (Frederic Provencher)
+# Regle de forme : accents francais partout, aucun tiret comme ponctuation.
+# =============================================================================
+
+sujet: "arsenic Fonderie Horne Rouyn-Noranda"
+mots_cles:
+  - arsenic
+  - "Fonderie Horne"
+  - Glencore
+  - "Rouyn-Noranda"
+  - "qualite de l'air"
+  - biosurveillance
+
+# Identification honnete de l'agent (jamais d'imitation humaine).
+contact_agent: "fredericprovencher13@gmail.com"
+nom_agent: "AgentRechercheAPES/1.0"
+delai_min_par_domaine_s: 1.5
+fenetre_cache_heures: 24
+
+# Hotes d'API officielle : regis par leurs conditions d'API (limites de debit,
+# cle), pas par le robots.txt du site web. Le client applique quand meme le
+# User-Agent honnete et la limitation de debit ; il ne saute que la porte robots.
+hotes_api_officielle:
+  - eutils.ncbi.nlm.nih.gov       # PubMed E-utilities (3 req/s sans cle)
+  - www.ebi.ac.uk                 # Europe PMC
+  - api.openalex.org              # OpenAlex
+  - api.crossref.org              # Crossref
+  - www.donneesquebec.ca          # Donnees Quebec (CKAN)
+  - open.canada.ca                # Portail des donnees ouvertes du Canada (CKAN)
+  - api.search.brave.com          # Brave Search API
+
+# -----------------------------------------------------------------------------
+# FORMULE MAITRESSE
+# P(E) = w1 * P_base + w2 * P_contexte + w3 * P_dynamique + w4 * P_catalyseur
+# -----------------------------------------------------------------------------
+ponderation:
+  w1_base: 0.20
+  w2_contexte: 0.35
+  w3_dynamique: 0.25
+  w4_catalyseur: 0.20
+
+# -----------------------------------------------------------------------------
+# P_base : probabilite historique bayesienne (lissage de Laplace)
+# P_base = (succes + alpha) / (total + alpha + beta)
+# Calibree sur 20 memoires Cat. A et B, precedents extractifs QC et AT.
+# -----------------------------------------------------------------------------
+p_base:
+  succes: 4         # conflits extractifs comparables ayant abouti a un changement
+  total: 9          # total de precedents recenses
+  alpha: 1
+  beta: 2
+  # Valeur P_base reelle enregistree au v6 (8 mars 2026). Si presente, elle
+  # prime sur le calcul de Laplace ci-dessus (qui donnerait 0.42). Mettre a
+  # null pour revenir au calcul (succes + alpha) / (total + alpha + beta).
+  valeur_calibree: 0.28
+
+# -----------------------------------------------------------------------------
+# P_contexte : regression logistique
+# P_contexte = 1 / (1 + exp(-(B0 + somme(Bi * Xi) + interactions)))
+# Intercept B0 = -1.5. Variables sur echelle 0 a 1.
+# -----------------------------------------------------------------------------
+p_contexte:
+  intercept_b0: -1.4972
+  # Facteur d'echelle calibre sur les 6 valeurs P_contexte enregistrees (v1 a v6).
+  # Preserve les ratios de tes beta ; corrige la raideur de la logistique.
+  # Ajustement moindres carres : erreur absolue moyenne 0.027. Mettre a 1.0
+  # pour revenir au comportement non calibre.
+  facteur_echelle: 0.4425
+  # Coefficients beta valides par le corpus academique v1.7.
+  # Les trois variables v1.6+ n'ont pas encore de beta publie : a fixer ici.
+  coefficients_beta:
+    indice_esg: 0.8
+    action_juridique: 1.2
+    mobilisation_citoyenne: 0.9
+    couverture_mediatique: 0.7
+    pression_internationale: 0.6
+    vulnerabilite_politique: 0.8
+    opinion_publique: 0.5
+    urgence_percue: 0.6
+    identite_territoriale: 0.5        # A CALIBRER (v1.6+, Roy-Gregoire 2024)
+    legitimite_institutionnelle: 0.7  # A CALIBRER (signe positif : deficit = pousse au changement)
+    capacite_autoformation: 0.5       # A CALIBRER (v1.6+, Roy-Gregoire 2024)
+  # Termes croises (coefficient applique au produit des deux variables).
+  interactions:
+    - variables: [action_juridique, couverture_mediatique]
+      coefficient: 0.4
+    - variables: [mobilisation_citoyenne, opinion_publique]
+      coefficient: 0.3
+    - variables: [mobilisation_citoyenne, couverture_mediatique]
+      coefficient: 0.3
+    - variables: [vulnerabilite_politique, election_prochaine]
+      coefficient: 0.5
+  # Derniere photo connue des variables (8 mars 2026). Le pont met a jour
+  # celles qu'il peut prouver ; les autres sont reportees telles quelles.
+  valeurs_courantes:
+    indice_esg: 0.65
+    action_juridique: 0.62
+    mobilisation_citoyenne: 0.68
+    couverture_mediatique: 0.78
+    pression_internationale: 0.48
+    vulnerabilite_politique: 0.70
+    opinion_publique: 0.65
+    urgence_percue: 0.80
+    identite_territoriale: 0.68
+    legitimite_institutionnelle: 0.22
+    capacite_autoformation: 0.68
+    election_prochaine: 0.0   # variable indicatrice pour l'interaction politique
+
+# -----------------------------------------------------------------------------
+# P_dynamique : processus de Hawkes (momentum temporel)
+# P_dynamique = base + increment * nb_evenements_positifs_recents (plafonne)
+# Fenetre glissante de 30 a 60 jours.
+# -----------------------------------------------------------------------------
+p_dynamique:
+  base: 0.3
+  increment: 0.1
+  plafond: 0.9
+  fenetre_jours: 45
+
+# -----------------------------------------------------------------------------
+# P_catalyseur : fonction sigmoide centree sur un seuil critique
+# P_catalyseur = 1 / (1 + exp(-pente * (force_agregee - seuil_critique)))
+# Un catalyseur superieur a 0.8 peut multiplier P(E).
+# -----------------------------------------------------------------------------
+p_catalyseur:
+  seuil_critique: 0.65
+  pente: 8.0
+  seuil_multiplicateur: 0.8
+  facteur_multiplicateur: 1.10   # applique a P(E) si un catalyseur depasse le seuil
+
+# -----------------------------------------------------------------------------
+# POETICS-SN : huit dimensions, poids sur 100.
+# -----------------------------------------------------------------------------
+poetics_sn:
+  poids:
+    P: 15   # Probleme
+    O: 15   # Organisation
+    E: 10   # Explication
+    T: 15   # Temps
+    I: 10   # Interactions
+    C: 20   # Coalitions
+    S: 15   # Systemique
+    N: 10   # Negociation
+  scores_ref:   # reference v6 (8 mars 2026), reportes si non recalcules
+    P: 85
+    O: 72
+    E: 80
+    T: 89
+    I: 66
+    C: 71
+    S: 68
+    N: 47
+
+# -----------------------------------------------------------------------------
+# CARTOGRAPHIE corpus vers variables contextuelles.
+# Chaque variable auto alimentee liste les indices textuels a reperer et
+# les sources qui la temoignent. Les variables absentes ici sont reportees.
+# -----------------------------------------------------------------------------
+cartographie_variables:
+  couverture_mediatique:
+    methode: volume_recence_media
+    types_source: [media_rss, recherche_web]
+  pression_internationale:
+    methode: presence_indices
+    indices: ["ONU", "OCDE", "OECD", "rapporteur", "PCN", "Nations Unies", "Public Eye"]
+  action_juridique:
+    methode: presence_indices
+    indices: ["recours collectif", "plainte", "UPAC", "syndic", "poursuite", "CDPDJ", "tribunal"]
+  indice_esg:
+    methode: presence_indices
+    indices: ["BlackRock", "Vanguard", "CDPQ", "Norges", "State Street", "ESG", "Sustainalytics"]
+  urgence_percue:
+    methode: depassement_norme
+    # alimente par le connecteur qualite de l'air : depassements de seuil.
+    seuil_arsenic_ng_m3: 45
+    norme_raa_ng_m3: 3
+
+# -----------------------------------------------------------------------------
+# Veille : flux RSS a surveiller (a completer par Fred).
+# -----------------------------------------------------------------------------
+flux_rss: []
+
+# -----------------------------------------------------------------------------
+# Recherche web (API officielle Brave, cle requise). Desactive si pas de cle.
+# La cle se lit depuis la variable d'environnement nommee ici.
+# -----------------------------------------------------------------------------
+recherche_web:
+  actif: true
+  cle_env: "BRAVE_API_KEY"
+  nb_max: 10
+
+# -----------------------------------------------------------------------------
+# Qualite de l'air : extraction directe d'un CSV de station pour urgence_percue.
+# Renseigne url_csv et colonne_arsenic quand tu as le fichier de la station
+# (par exemple Mgr Rheaume Est). Laisse url_csv vide pour ignorer cette etape.
+# -----------------------------------------------------------------------------
+qualite_air:
+  url_csv: ""                     # URL directe du CSV de mesures
+  colonne_arsenic: "arsenic"      # nom exact de la colonne (ng/m3)
+  separateur: ","
+  decimale: "."                   # mettre "," si le CSV utilise la virgule decimale
