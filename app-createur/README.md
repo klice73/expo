@@ -33,13 +33,8 @@ npm install
 npx expo start        # puis scanner le QR code avec l'app Expo Go
 ```
 
-Pour un APK autonome installable sans Expo Go :
-
-```bash
-npx expo prebuild --platform android   # génère le projet natif
-cd android && ./gradlew assembleRelease
-```
-(nécessite le SDK Android et un JDK installés localement)
+Pour un APK autonome installable sans Expo Go, voir **[INSTALLATION.md](INSTALLATION.md)** :
+trois chemins détaillés (Expo Go, EAS Build, compilation locale).
 
 Vérifications déjà passées sur ce code :
 
