@@ -85,10 +85,39 @@ Aucune connexion réseau : les enregistrements restent sur le téléphone.
 
 ---
 
+## Icône
+
+Une montre dont le cadran est évidé en forme de microphone, blanc sur dégradé
+vert (`#0F7B63`), la couleur d'accent de l'application.
+
+| Fichier | Rôle |
+|---|---|
+| `assets/icon.png` | icône carrée 1024×1024, fond compris |
+| `assets/adaptive-icon.png` | calque avant de l'icône adaptative Android : glyphe seul, fond transparent, contenu dans la zone sûre centrale. Sert aussi de calque monochrome pour les icônes thématisées d'Android 13+. |
+| `assets/splash-icon.png` | glyphe de l'écran de démarrage |
+| `assets/source/dessiner-icone.py` | le script qui génère les trois images |
+
+Les images ne sont pas dessinées à la main : `dessiner-icone.py` les trace
+géométriquement avec Pillow, en suréchantillonnant 4× avant réduction pour des
+bords nets. Pour changer la couleur ou les proportions, modifie le script et
+relance-le — c'est reproductible.
+
+```bash
+python3 assets/source/dessiner-icone.py   # nécessite Pillow
+```
+
+Lisibilité contrôlée à 192, 96, 72 et 48 px, sous masque rond et sous masque
+arrondi, les deux découpes qu'Android applique selon le lanceur.
+
+---
+
 ## Statut de vérification
 
 - [V] `tsc --noEmit` : 0 erreur.
 - [V] `expo export --platform android` : bundle Hermes généré (2,5 Mo).
+- [V] Icône : `expo config` résout bien `icon`, `adaptiveIcon` (avant, monochrome,
+  fond) et le module d'écran de démarrage ; rendu vérifié visuellement à quatre
+  tailles et sous les deux masques Android.
 - [V] **Autolinking vérifié** : `expo-modules-autolinking resolve -p android` renvoie
   bien `micro-montre → expo.modules.micromontre.MicroMontreModule`, `isLocal: true`.
   Le module natif sera donc bien compilé dans l'APK.
