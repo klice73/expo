@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+dist/
+*.log
+
+# Projets natifs generes par `expo prebuild` (a la racine du projet uniquement :
+# le dossier android/ du module local, lui, fait partie des sources).
+/android/
+/ios/
