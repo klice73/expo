@@ -43,6 +43,31 @@ npx tsc --noEmit                 # 0 erreur
 npx expo export --platform android   # bundle Hermes généré
 ```
 
+
+## Icône
+
+Un sac de boutique dont le flanc laisse voir deux blocs — ceux de la page de
+vente que l'application génère — blanc sur dégradé vert `#2F6F4E`, la couleur
+d'accent de l'application.
+
+| Fichier | Rôle |
+|---|---|
+| `assets/icon.png` | icône carrée 1024×1024, fond compris |
+| `assets/adaptive-icon.png` | calque avant de l'icône adaptative Android : glyphe seul, fond transparent, contenu dans la zone sûre centrale. Sert aussi de calque monochrome pour les icônes thématisées d'Android 13+. |
+| `assets/splash-icon.png` | glyphe de l'écran de démarrage |
+| `assets/source/dessiner-icone.py` | le script qui génère les trois images |
+
+Les images sont tracées géométriquement avec Pillow, suréchantillonnées 4× avant
+réduction pour des bords nets. Pour changer la couleur ou les proportions,
+modifie le script et relance-le :
+
+```bash
+python3 assets/source/dessiner-icone.py   # nécessite Pillow
+```
+
+Lisibilité contrôlée à 192, 96, 72 et 48 px, sous masque rond et sous masque
+arrondi, les deux découpes qu'Android applique selon le lanceur.
+
 ## Ce que l'application ne fait pas
 
 Choix assumés, pour rester réellement gratuite et sans serveur :
@@ -62,6 +87,9 @@ Conformément au protocole demandé :
 - [V] TypeScript sans erreur, bundle Android généré, générateurs HTML/ICS/CSV testés
   (échappement HTML, normalisation d'URL, durée d'événement, échappement RFC 5545).
 - [V] Versions des dépendances alignées sur `expo/bundledNativeModules.json` du SDK 57.
+- [V] Icône : `expo config` résout `icon`, `adaptiveIcon` (avant, monochrome, fond)
+  et l'écran de démarrage ; rendu vérifié visuellement à quatre tailles et sous
+  les deux masques Android.
 - [?] Offres gratuites de Netlify / GitHub Pages / Cloudflare Pages : citées de mémoire, non
   revérifiées en ligne (le proxy réseau de l'environnement bloquait ces domaines). À confirmer
   avant de s'engager.
