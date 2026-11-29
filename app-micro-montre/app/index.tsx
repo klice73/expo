@@ -1,4 +1,5 @@
 import Slider from '@react-native-community/slider';
+import * as Clipboard from 'expo-clipboard';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
@@ -9,6 +10,7 @@ import {
   Linking,
   PermissionsAndroid,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +19,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import MicroMontre, { type EtatEntrees, type FichierEnregistre } from '../modules/micro-montre';
+import { exporterJournal } from '../src/journal';
 import { T, formatDuree, formatTaille } from '../src/theme';
 import { BarreNiveau, Bouton, Carte, CaseACocher, Texte, Titre } from '../src/ui';
 
@@ -90,7 +93,10 @@ export default function EcranPrincipal() {
         setEnregistre(false);
         setNiveau(0);
         setEcrete(false);
-        setStatut(`Enregistrement termine : ${formatDuree(fin.dureeMs)}`);
+        setStatut(
+          `Enregistrement termine : ${formatDuree(fin.dureeMs)}. ` +
+            `Empreinte ${fin.sha256.slice(0, 16)}...`
+        );
         await rafraichir();
       } else {
         if (!permissionOk) {
@@ -132,6 +138,15 @@ export default function EcranPrincipal() {
     } catch (erreur) {
       Alert.alert('Lecture impossible', String(erreur));
     }
+  }
+
+  async function copierEmpreinte(fichier: FichierEnregistre) {
+    if (!fichier.sha256) {
+      Alert.alert('Pas d empreinte', 'Cet enregistrement precede l ajout du journal.');
+      return;
+    }
+    await Clipboard.setStringAsync(fichier.sha256);
+    Alert.alert('Empreinte copiee', 'SHA-256 du fichier place dans le presse-papiers.');
   }
 
   async function partager(fichier: FichierEnregistre) {
@@ -270,7 +285,15 @@ export default function EcranPrincipal() {
           />
         </View>
 
-        <Text style={st.sectionTitre}>Enregistrements ({fichiers.length})</Text>
+        <View style={st.ligneSection}>
+          <Text style={st.sectionTitre}>Enregistrements ({fichiers.length})</Text>
+          <Bouton
+            titre="Exporter le journal"
+            variante="secondaire"
+            petit
+            onPress={() => exporterJournal(fichiers)}
+          />
+        </View>
         {fichiers.length === 0 ? (
           <Carte>
             <Texte doux>Aucun enregistrement pour l instant.</Texte>
@@ -280,9 +303,20 @@ export default function EcranPrincipal() {
             <Carte key={fichier.chemin}>
               <Text style={st.nomFichier}>{fichier.nom}</Text>
               <Text style={st.info}>
-                {formatTaille(fichier.octets)} ·{' '}
-                {new Date(fichier.modifieLe).toLocaleString('fr-CA')}
+                {(fichier.debut
+                  ? new Date(fichier.debut)
+                  : new Date(fichier.modifieLe)
+                ).toLocaleString('fr-CA')}
+                {fichier.dureeMs ? ` · ${formatDuree(fichier.dureeMs)}` : ''} ·{' '}
+                {formatTaille(fichier.octets)}
               </Text>
+              {fichier.sha256 ? (
+                <Pressable onPress={() => copierEmpreinte(fichier)}>
+                  <Text style={st.empreinte} numberOfLines={2}>
+                    SHA-256 {fichier.sha256}
+                  </Text>
+                </Pressable>
+              ) : null}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                 <View style={{ flex: 1 }}>
                   <Bouton titre="Ecouter" variante="secondaire" petit onPress={() => lire(fichier)} />
@@ -314,7 +348,20 @@ const st = StyleSheet.create({
   info: { fontSize: 12, color: T.texteDoux },
   chrono: { fontSize: 18, fontWeight: '700', color: T.texte, fontVariant: ['tabular-nums'] },
   statut: { fontSize: 13, color: T.texteDoux, marginTop: 12, lineHeight: 18 },
-  sectionTitre: { fontSize: 17, fontWeight: '700', color: T.texte, marginTop: 28 },
+  sectionTitre: { flex: 1, fontSize: 17, fontWeight: '700', color: T.texte },
   nomFichier: { fontSize: 15, fontWeight: '600', color: T.texte },
+  empreinte: {
+    fontSize: 11,
+    color: T.texteDoux,
+    marginTop: 8,
+    fontFamily: Platform.OS === 'android' ? 'monospace' : 'Courier',
+  },
+  ligneSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 28,
+  },
   code: { fontFamily: Platform.OS === 'android' ? 'monospace' : 'Courier', fontSize: 13 },
 });

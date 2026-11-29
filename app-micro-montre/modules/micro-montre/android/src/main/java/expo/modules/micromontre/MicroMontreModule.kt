@@ -13,7 +13,12 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -33,6 +38,8 @@ class MicroMontreModule : Module() {
   private var modeAudioPrecedent: Int = AudioManager.MODE_NORMAL
   private var scoActif = false
   @Volatile private var gainLineaire: Float = 1f
+  private var debutMs: Long = 0
+  private var gainDbCourant: Double = 0.0
 
   override fun definition() = ModuleDefinition {
     Name("MicroMontre")
@@ -73,6 +80,8 @@ class MicroMontreModule : Module() {
       verifierPermission()
 
       gainLineaire = 10.0.pow(gainDb / 20.0).toFloat()
+      gainDbCourant = gainDb
+      debutMs = System.currentTimeMillis()
 
       if (appelVirtuel) {
         activerSco()
@@ -162,7 +171,8 @@ class MicroMontreModule : Module() {
         "chemin" to fichier.absolutePath,
         "frequence" to frequenceRetenue,
         "source" to if (appelVirtuel) "communication" else "micro",
-        "viaBluetooth" to scoActif
+        "viaBluetooth" to scoActif,
+        "debut" to horodatage(debutMs)
       )
     }
 
@@ -175,12 +185,32 @@ class MicroMontreModule : Module() {
     AsyncFunction("arreter") {
       if (!enCours) throw CodedException("Aucun enregistrement en cours.")
       val fichier = fichierCourant
+      val debut = debutMs
+      val gain = gainDbCourant
       val duree = arreterTout()
-      mapOf(
-        "chemin" to (fichier?.absolutePath ?: ""),
+      val fin = System.currentTimeMillis()
+
+      if (fichier == null || !fichier.exists()) {
+        throw CodedException("Le fichier d enregistrement est introuvable.")
+      }
+
+      // L empreinte est calculee sur le fichier definitif : toute modification
+      // ulterieure, meme d un seul octet, la change.
+      val empreinte = empreinte(fichier)
+      val entree = mapOf(
+        "chemin" to fichier.absolutePath,
+        "nom" to fichier.name,
+        "debut" to horodatage(debut),
+        "fin" to horodatage(fin),
         "dureeMs" to duree,
-        "octets" to (fichier?.length() ?: 0L)
+        "octets" to fichier.length(),
+        "sha256" to empreinte,
+        "gainDb" to gain,
+        "appareil" to "${Build.MANUFACTURER} ${Build.MODEL}",
+        "android" to Build.VERSION.RELEASE
       )
+      ecrireJournal(fichier, entree)
+      entree
     }
 
     AsyncFunction("supprimer") { chemin: String ->
@@ -189,18 +219,27 @@ class MicroMontreModule : Module() {
       if (!fichier.canonicalPath.startsWith(dossierAutorise)) {
         throw CodedException("Chemin hors du dossier des enregistrements.")
       }
+      journalDe(fichier).delete()
       fichier.delete()
     }
 
     AsyncFunction("lister") {
       val dossier = File(contexte.filesDir, "enregistrements")
-      val fichiers = dossier.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
-      fichiers.map {
+      val fichiers = dossier.listFiles { f -> f.name.endsWith(".wav") }
+        ?.sortedByDescending { it.lastModified() } ?: emptyList()
+      fichiers.map { fichier ->
+        val journal = lireJournal(fichier)
         mapOf(
-          "chemin" to it.absolutePath,
-          "nom" to it.name,
-          "octets" to it.length(),
-          "modifieLe" to it.lastModified()
+          "chemin" to fichier.absolutePath,
+          "nom" to fichier.name,
+          "octets" to fichier.length(),
+          "modifieLe" to fichier.lastModified(),
+          "debut" to (journal?.optString("debut") ?: ""),
+          "fin" to (journal?.optString("fin") ?: ""),
+          "dureeMs" to (journal?.optLong("dureeMs") ?: 0L),
+          "sha256" to (journal?.optString("sha256") ?: ""),
+          "gainDb" to (journal?.optDouble("gainDb") ?: 0.0),
+          "appareil" to (journal?.optString("appareil") ?: "")
         )
       }
     }
@@ -279,7 +318,7 @@ class MicroMontreModule : Module() {
     enregistreur = null
 
     val duree = ecrivain?.dureeMs() ?: 0
-    ecrivain?.fermer()
+    ecrivain?.fermer(horodatage(debutMs), LOGICIEL)
     ecrivain = null
 
     desactiverSco()
@@ -360,6 +399,55 @@ class MicroMontreModule : Module() {
     sendEvent(EVENEMENT_STATUT, mapOf("code" to code, "message" to message))
   }
 
+  /** Date locale au format ISO 8601 avec decalage horaire, ex : 2026-11-29T16:47:03-05:00 */
+  private fun horodatage(millis: Long): String {
+    if (millis <= 0) return ""
+    val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.CANADA_FRENCH)
+    return format.format(Date(millis))
+  }
+
+  /**
+   * Empreinte SHA-256 du fichier definitif. Deux enregistrements identiques
+   * octet pour octet donnent la meme empreinte ; un seul octet modifie la change
+   * entierement. C est ce qui permet de demontrer qu un fichier n a pas ete retouche.
+   */
+  private fun empreinte(fichier: File): String {
+    val condenseur = MessageDigest.getInstance("SHA-256")
+    fichier.inputStream().use { flux ->
+      val tampon = ByteArray(1 shl 16)
+      while (true) {
+        val lus = flux.read(tampon)
+        if (lus <= 0) break
+        condenseur.update(tampon, 0, lus)
+      }
+    }
+    return condenseur.digest().joinToString("") { octet -> "%02x".format(octet) }
+  }
+
+  /** Fichier journal accompagnant un enregistrement : meme nom, extension .json */
+  private fun journalDe(fichier: File): File =
+    File(fichier.parentFile, fichier.name.removeSuffix(".wav") + ".json")
+
+  private fun ecrireJournal(fichier: File, entree: Map<String, Any?>) {
+    try {
+      val objet = JSONObject()
+      for ((cle, valeur) in entree) objet.put(cle, valeur)
+      journalDe(fichier).writeText(objet.toString(2))
+    } catch (erreur: Throwable) {
+      envoyerStatut("journal", "Journal non ecrit : ${erreur.message}")
+    }
+  }
+
+  private fun lireJournal(fichier: File): JSONObject? {
+    val journal = journalDe(fichier)
+    if (!journal.exists()) return null
+    return try {
+      JSONObject(journal.readText())
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   private fun nomDuType(type: Int): String = when (type) {
     AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth (micro)"
     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth A2DP (sortie seule)"
@@ -375,5 +463,6 @@ class MicroMontreModule : Module() {
     const val EVENEMENT_STATUT = "onStatut"
     const val INTERVALLE_NIVEAU_MS = 80L
     const val DELAI_SCO_MS = 4000L
+    const val LOGICIEL = "Micro Montre 1.1"
   }
 }

@@ -31,12 +31,23 @@ export type DebutCapture = {
   frequence: number;
   source: 'communication' | 'micro' | string;
   viaBluetooth: boolean;
+  /** Instant de debut, ISO 8601 avec decalage horaire. */
+  debut: string;
 };
 
+/** Fiche d un enregistrement termine, telle qu elle est aussi ecrite dans le journal. */
 export type FinCapture = {
   chemin: string;
+  nom: string;
+  debut: string;
+  fin: string;
   dureeMs: number;
   octets: number;
+  /** Empreinte SHA-256 du fichier definitif, en hexadecimal minuscule. */
+  sha256: string;
+  gainDb: number;
+  appareil: string;
+  android: string;
 };
 
 export type FichierEnregistre = {
@@ -44,6 +55,12 @@ export type FichierEnregistre = {
   nom: string;
   octets: number;
   modifieLe: number;
+  debut: string;
+  fin: string;
+  dureeMs: number;
+  sha256: string;
+  gainDb: number;
+  appareil: string;
 };
 
 type Evenements = {
