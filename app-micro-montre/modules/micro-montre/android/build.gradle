@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  // Fourni par expo-modules-core : applique Kotlin, les dependances du noyau
+  // et les versions de SDK Android gerees par la version d Expo installee.
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.micromontre'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.micromontre"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  lintOptions {
+    abortOnError false
+  }
+}

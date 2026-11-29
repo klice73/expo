@@ -1,0 +1,7 @@
+{
+  "name": "micro-montre",
+  "version": "1.0.0",
+  "description": "Capture du micro d'une montre connectée via le profil Bluetooth mains libres.",
+  "private": true,
+  "main": "index.ts"
+}
