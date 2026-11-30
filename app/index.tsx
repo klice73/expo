@@ -104,7 +104,9 @@ export default function EcranPrincipal() {
         setStatut(
           `Enregistrement termine : ${formatDuree(fin.dureeMs)}. ` +
             `Empreinte ${fin.sha256.slice(0, 16)}... ` +
-            (fin.cheminPublic ? `Copie dans ${fin.cheminPublic}` : 'Copie publique non ecrite.')
+            (fin.cheminPublic
+              ? `Copie dans ${fin.cheminPublic}`
+              : `Copie publique impossible : ${fin.erreurCopie || 'raison inconnue'}`)
         );
         await rafraichir();
       } else {
