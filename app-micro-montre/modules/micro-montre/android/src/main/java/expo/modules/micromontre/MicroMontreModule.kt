@@ -52,6 +52,7 @@ class MicroMontreModule : Module() {
   private var profilCasque: BluetoothHeadset? = null
   private var appareilDicte: BluetoothDevice? = null
   @Volatile private var dicteeActive = false
+  private var derniereErreurCopie: String = ""
 
   override fun definition() = ModuleDefinition {
     Name("MicroMontre")
@@ -229,7 +230,8 @@ class MicroMontreModule : Module() {
         "gainDb" to gain,
         "appareil" to "${Build.MANUFACTURER} ${Build.MODEL}",
         "android" to Build.VERSION.RELEASE,
-        "cheminPublic" to cheminPublic
+        "cheminPublic" to cheminPublic,
+        "erreurCopie" to derniereErreurCopie
       )
       ecrireJournal(fichier, entree)
       entree
@@ -530,64 +532,112 @@ class MicroMontreModule : Module() {
   }
 
   /**
-   * Depose une copie de l enregistrement dans Telechargements/MicroMontre.
+   * Depose une copie de l enregistrement dans un dossier public, consultable
+   * depuis un gestionnaire de fichiers et conserve si l application est
+   * desinstallee. L original prive reste la reference.
    *
-   * L original reste dans l espace prive de l application : c est lui que la
-   * liste, la lecture et le calcul d empreinte utilisent. La copie publique sert
-   * a consulter les fichiers depuis un gestionnaire de fichiers et a les
-   * conserver si l application est desinstallee.
+   * MediaStore est capricieux sur l accord entre le type MIME et la collection :
+   * un fichier audio range dans Telechargements peut etre refuse sans lever
+   * d exception, insert() renvoyant simplement null. On essaie donc plusieurs
+   * combinaisons, de la plus souhaitable a la plus sure, et on retient la
+   * premiere qui aboutit.
    *
-   * Passe par MediaStore, qui n exige aucune permission de stockage depuis
-   * Android 10. Retourne le chemin lisible, ou une chaine vide en cas d echec.
+   * Retourne le chemin lisible, ou une chaine vide en cas d echec complet.
    */
   private fun copierVersTelechargements(fichier: File): String {
+    derniereErreurCopie = ""
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      envoyerStatut("copie_publique", "Copie publique indisponible avant Android 10.")
+      derniereErreurCopie = "Android anterieur a 10"
       return ""
     }
-    return try {
-      val resolveur = contexte.contentResolver
-      val valeurs = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, fichier.name)
-        put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
-        put(
-          MediaStore.MediaColumns.RELATIVE_PATH,
-          Environment.DIRECTORY_DOWNLOADS + "/" + DOSSIER_PUBLIC
-        )
-        // Tant que IS_PENDING vaut 1, le fichier reste invisible aux autres
-        // applications : elles ne verront jamais une copie a moitie ecrite.
-        put(MediaStore.MediaColumns.IS_PENDING, 1)
-      }
-      val uri = resolveur.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valeurs)
-        ?: return ""
 
-      resolveur.openOutputStream(uri)?.use { sortie ->
-        fichier.inputStream().use { entree -> entree.copyTo(sortie) }
-      }
-
-      val fin = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-      resolveur.update(uri, fin, null, null)
-
-      "Telechargements/$DOSSIER_PUBLIC/${fichier.name}"
-    } catch (erreur: Throwable) {
-      envoyerStatut(
-        "copie_publique",
-        "Copie dans Telechargements impossible : ${erreur.message}"
+    val tentatives = listOf(
+      Triple(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        Environment.DIRECTORY_DOWNLOADS + "/" + DOSSIER_PUBLIC,
+        "audio/wav"
+      ),
+      Triple(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        Environment.DIRECTORY_DOWNLOADS + "/" + DOSSIER_PUBLIC,
+        "application/octet-stream"
+      ),
+      Triple(
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        Environment.DIRECTORY_MUSIC + "/" + DOSSIER_PUBLIC,
+        "audio/wav"
       )
-      ""
+    )
+
+    val echecs = StringBuilder()
+    for ((collection, chemin, typeMime) in tentatives) {
+      try {
+        val resultat = deposer(fichier, collection, chemin, typeMime)
+        if (resultat.isNotEmpty()) return resultat
+        echecs.append("$chemin ($typeMime) refuse ; ")
+      } catch (erreur: Throwable) {
+        echecs.append("$chemin : ${erreur.message} ; ")
+      }
     }
+    derniereErreurCopie = echecs.toString().trimEnd(' ', ';')
+    return ""
+  }
+
+  private fun deposer(
+    fichier: File,
+    collection: android.net.Uri,
+    cheminRelatif: String,
+    typeMime: String
+  ): String {
+    val resolveur = contexte.contentResolver
+    val valeurs = ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, fichier.name)
+      put(MediaStore.MediaColumns.MIME_TYPE, typeMime)
+      put(MediaStore.MediaColumns.RELATIVE_PATH, cheminRelatif)
+      // Tant que IS_PENDING vaut 1, le fichier reste invisible aux autres
+      // applications : elles ne verront jamais une copie a moitie ecrite.
+      put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+
+    val uri = resolveur.insert(collection, valeurs) ?: return ""
+    var octets = 0L
+    try {
+      val sortie = resolveur.openOutputStream(uri)
+        ?: throw IllegalStateException("flux de sortie indisponible")
+      sortie.use { destination ->
+        fichier.inputStream().use { source -> octets = source.copyTo(destination) }
+      }
+    } catch (erreur: Throwable) {
+      // Ne pas laisser derriere nous une entree vide et invisible.
+      try {
+        resolveur.delete(uri, null, null)
+      } catch (_: Throwable) {
+      }
+      throw erreur
+    }
+
+    val fin = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+    resolveur.update(uri, fin, null, null)
+    if (octets == 0L) return ""
+    return "$cheminRelatif/${fichier.name}"
   }
 
   private fun supprimerCopiePublique(nom: String) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-    try {
-      contexte.contentResolver.delete(
-        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
-        arrayOf(nom)
-      )
-    } catch (_: Throwable) {
-      // La copie publique restera ; l original prive est bien supprime.
+    val collections = listOf(
+      MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+      MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    )
+    for (collection in collections) {
+      try {
+        contexte.contentResolver.delete(
+          collection,
+          "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+          arrayOf(nom)
+        )
+      } catch (_: Throwable) {
+        // La copie publique restera ; l original prive est bien supprime.
+      }
     }
   }
 

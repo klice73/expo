@@ -60,6 +60,8 @@ export type FinCapture = {
   android: string;
   /** Emplacement de la copie publique, vide si elle n a pas pu etre ecrite. */
   cheminPublic: string;
+  /** Detail de l echec quand la copie publique n a pas abouti. */
+  erreurCopie: string;
 };
 
 export type FichierEnregistre = {
