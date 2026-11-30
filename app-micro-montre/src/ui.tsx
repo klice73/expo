@@ -84,6 +84,38 @@ export function CaseACocher({
   );
 }
 
+export function Choix<T extends string>({
+  valeur,
+  onChange,
+  options,
+}: {
+  valeur: T;
+  onChange: (v: T) => void;
+  options: { valeur: T; titre: string; detail: string }[];
+}) {
+  return (
+    <View style={{ gap: 8 }}>
+      {options.map((option) => {
+        const actif = option.valeur === valeur;
+        return (
+          <Pressable
+            key={option.valeur}
+            onPress={() => onChange(option.valeur)}
+            style={[s.option, actif && { borderColor: T.accent, backgroundColor: T.accentDoux }]}>
+            <View style={[s.pastille, actif && { borderColor: T.accent }]}>
+              {actif ? <View style={s.pastillePleine} /> : null}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.optionTitre, actif && { color: T.accent }]}>{option.titre}</Text>
+              <Text style={s.optionDetail}>{option.detail}</Text>
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** Barre de niveau : remplissage proportionnel au signal, rouge quand ca sature. */
 export function BarreNiveau({ niveau, ecrete }: { niveau: number; ecrete: boolean }) {
   const largeur = `${Math.round(Math.min(1, Math.max(0, niveau)) * 100)}%` as const;
@@ -129,6 +161,29 @@ const s = StyleSheet.create({
   },
   coche: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   libelleCase: { flex: 1, fontSize: 15, color: T.texte, lineHeight: 20 },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: T.bord,
+    borderRadius: 10,
+    padding: 12,
+    backgroundColor: '#FFFFFF',
+  },
+  pastille: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: T.bord,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  pastillePleine: { width: 11, height: 11, borderRadius: 6, backgroundColor: T.accent },
+  optionTitre: { fontSize: 15, fontWeight: '600', color: T.texte },
+  optionDetail: { fontSize: 13, color: T.texteDoux, marginTop: 3, lineHeight: 18 },
   piste: {
     height: 14,
     borderRadius: 7,

@@ -1,6 +1,10 @@
 package expo.modules.micromontre
 
 import android.Manifest
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
@@ -19,6 +23,8 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -40,6 +46,9 @@ class MicroMontreModule : Module() {
   @Volatile private var gainLineaire: Float = 1f
   private var debutMs: Long = 0
   private var gainDbCourant: Double = 0.0
+  private var profilCasque: BluetoothHeadset? = null
+  private var appareilDicte: BluetoothDevice? = null
+  @Volatile private var dicteeActive = false
 
   override fun definition() = ModuleDefinition {
     Name("MicroMontre")
@@ -75,34 +84,42 @@ class MicroMontreModule : Module() {
      * @param appelVirtuel bascule le telephone en mode communication et force la
      *        liaison SCO : c est ce qui permet d utiliser le micro de la montre.
      */
-    AsyncFunction("demarrer") { gainDb: Double, appelVirtuel: Boolean ->
+    /**
+     * @param source "telephone" (micro de l appareil), "montre" (liaison mains
+     *        libres classique, vue comme un appel par la montre) ou
+     *        "montre_discret" (liaison annoncee comme reconnaissance vocale :
+     *        certains appareils n allument alors pas leur ecran).
+     */
+    AsyncFunction("demarrer") { gainDb: Double, source: String ->
       if (enCours) throw CodedException("Un enregistrement est deja en cours.")
       verifierPermission()
+
+      val viaMontre = source != "telephone"
+      val discret = source == "montre_discret"
 
       gainLineaire = 10.0.pow(gainDb / 20.0).toFloat()
       gainDbCourant = gainDb
       debutMs = System.currentTimeMillis()
 
-      if (appelVirtuel) {
-        activerSco()
-        val relie = attendreSco()
+      if (viaMontre) {
+        val relie = if (discret) demarrerDictee() else { activerSco(); attendreSco() }
         envoyerStatut(
           if (relie) "sco_actif" else "sco_absent",
-          if (relie) {
-            "Liaison audio Bluetooth etablie."
-          } else {
-            "Aucune liaison audio Bluetooth : le micro du telephone sera utilise."
+          when {
+            relie && discret -> "Liaison ouverte en reconnaissance vocale."
+            relie -> "Liaison audio Bluetooth etablie."
+            else -> "Aucune liaison audio Bluetooth : le micro du telephone sera utilise."
           }
         )
       }
 
-      val source = if (appelVirtuel) {
-        MediaRecorder.AudioSource.VOICE_COMMUNICATION
-      } else {
-        MediaRecorder.AudioSource.MIC
+      val sourceAudio = when {
+        discret -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+        viaMontre -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        else -> MediaRecorder.AudioSource.MIC
       }
 
-      val frequences = if (appelVirtuel) {
+      val frequences = if (viaMontre) {
         intArrayOf(16000, 8000, 44100)
       } else {
         intArrayOf(44100, 16000, 8000)
@@ -121,7 +138,7 @@ class MicroMontreModule : Module() {
         val taille = minimum * 2
         val candidat = try {
           AudioRecord(
-            source,
+            sourceAudio,
             frequence,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
@@ -147,7 +164,7 @@ class MicroMontreModule : Module() {
       }
 
       // Oriente explicitement la capture vers le micro Bluetooth quand il existe.
-      if (appelVirtuel) {
+      if (viaMontre) {
         val cible = gestionnaireAudio
           .getDevices(AudioManager.GET_DEVICES_INPUTS)
           .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
@@ -170,8 +187,8 @@ class MicroMontreModule : Module() {
       mapOf(
         "chemin" to fichier.absolutePath,
         "frequence" to frequenceRetenue,
-        "source" to if (appelVirtuel) "communication" else "micro",
-        "viaBluetooth" to scoActif,
+        "source" to source,
+        "viaBluetooth" to (scoActif || dicteeActive),
         "debut" to horodatage(debutMs)
       )
     }
@@ -336,6 +353,7 @@ class MicroMontreModule : Module() {
     ecrivain?.fermer(horodatage(debutMs), LOGICIEL)
     ecrivain = null
 
+    arreterDictee()
     desactiverSco()
     return duree
   }
@@ -381,6 +399,96 @@ class MicroMontreModule : Module() {
       }
     }
     return false
+  }
+
+  /**
+   * Ouvre la liaison audio en l annoncant comme une RECONNAISSANCE VOCALE
+   * (commande AT+BVRA du profil mains libres) au lieu d un appel entrant.
+   * C est la seule difference que le protocole offre, et beaucoup d appareils
+   * n allument leur ecran que pour un appel : c est ce qui rend ce mode discret.
+   * Le micrologiciel de la montre reste seul juge, le resultat n est pas garanti.
+   *
+   * Retourne vrai quand la liaison audio est reellement etablie.
+   */
+  private fun demarrerDictee(): Boolean {
+    val profil = obtenirProfilCasque() ?: run {
+      envoyerStatut("profil_absent", "Profil mains libres indisponible sur cet appareil.")
+      return false
+    }
+    try {
+      val appareil = profil.connectedDevices.firstOrNull() ?: run {
+        envoyerStatut("montre_absente", "Aucun peripherique mains libres connecte.")
+        return false
+      }
+      appareilDicte = appareil
+
+      if (!profil.startVoiceRecognition(appareil)) {
+        appareilDicte = null
+        throw CodedException(
+          "Cette montre refuse le mode discret. Choisis l appel virtuel a la place."
+        )
+      }
+      dicteeActive = true
+
+      val limite = System.currentTimeMillis() + DELAI_SCO_MS
+      while (System.currentTimeMillis() < limite) {
+        if (profil.isAudioConnected(appareil)) return true
+        try {
+          Thread.sleep(100)
+        } catch (_: InterruptedException) {
+          Thread.currentThread().interrupt()
+          return false
+        }
+      }
+      return false
+    } catch (erreur: SecurityException) {
+      throw CodedException("Permission Bluetooth refusee.", erreur)
+    }
+  }
+
+  private fun arreterDictee() {
+    if (!dicteeActive) return
+    val profil = profilCasque
+    val appareil = appareilDicte
+    try {
+      if (profil != null && appareil != null) profil.stopVoiceRecognition(appareil)
+    } catch (_: SecurityException) {
+      // La liaison se fermera d elle-meme avec la fin de la capture.
+    } finally {
+      dicteeActive = false
+      appareilDicte = null
+    }
+  }
+
+  /** Le profil mains libres s obtient de facon asynchrone : on patiente brievement. */
+  private fun obtenirProfilCasque(): BluetoothHeadset? {
+    profilCasque?.let { return it }
+    val adaptateur =
+      (contexte.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        ?: return null
+
+    val verrou = CountDownLatch(1)
+    val demande = adaptateur.getProfileProxy(
+      contexte,
+      object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+          if (profile == BluetoothProfile.HEADSET) profilCasque = proxy as BluetoothHeadset
+          verrou.countDown()
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+          if (profile == BluetoothProfile.HEADSET) profilCasque = null
+        }
+      },
+      BluetoothProfile.HEADSET
+    )
+    if (!demande) return null
+    try {
+      verrou.await(DELAI_PROFIL_MS, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+    }
+    return profilCasque
   }
 
   private fun desactiverSco() {
@@ -479,6 +587,7 @@ class MicroMontreModule : Module() {
     const val INTERVALLE_NIVEAU_MS = 80L
     const val DELAI_SCO_MS = 4000L
     const val DELAI_ARRET_MS = 2000L
+    const val DELAI_PROFIL_MS = 3000L
     const val LOGICIEL = "Micro Montre 1.2"
   }
 }

@@ -18,10 +18,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import MicroMontre, { type EtatEntrees, type FichierEnregistre } from '../modules/micro-montre';
+import MicroMontre, {
+  type EtatEntrees,
+  type FichierEnregistre,
+  type SourceCapture,
+} from '../modules/micro-montre';
 import { exporterJournal } from '../src/journal';
 import { T, formatDuree, formatTaille } from '../src/theme';
-import { BarreNiveau, Bouton, Carte, CaseACocher, Texte, Titre } from '../src/ui';
+import { BarreNiveau, Bouton, Carte, Choix, Texte, Titre } from '../src/ui';
 
 export default function EcranPrincipal() {
   const router = useRouter();
@@ -30,7 +34,7 @@ export default function EcranPrincipal() {
   const [etat, setEtat] = useState<EtatEntrees | null>(null);
   const [permissionOk, setPermissionOk] = useState(false);
   const [gainDb, setGainDb] = useState(20);
-  const [appelVirtuel, setAppelVirtuel] = useState(true);
+  const [source, setSource] = useState<SourceCapture>('montre_discret');
   const [enregistre, setEnregistre] = useState(false);
   const [mesure, setMesure] = useState({ niveau: 0, ecrete: false, duree: 0 });
   const [statut, setStatut] = useState('');
@@ -108,7 +112,7 @@ export default function EcranPrincipal() {
           return;
         }
         setMesure({ niveau: 0, ecrete: false, duree: 0 });
-        const debut = await MicroMontre.demarrer(gainDb, appelVirtuel);
+        const debut = await MicroMontre.demarrer(gainDb, source);
         setEnregistre(true);
         setStatut(
           debut.viaBluetooth
@@ -291,15 +295,34 @@ export default function EcranPrincipal() {
             L amplification multiplie le signal capte. Au-dela du niveau ou la barre devient rouge,
             le son se degrade au lieu de gagner en clarte.
           </Texte>
-          <CaseACocher
-            coche={appelVirtuel}
-            onChange={setAppelVirtuel}
-            libelle="Appel virtuel (necessaire pour le micro de la montre)"
+        </Carte>
+
+        <Carte>
+          <Titre>Quel microphone</Titre>
+          <Choix
+            valeur={source}
+            onChange={setSource}
+            options={[
+              {
+                valeur: 'montre_discret',
+                titre: '⌚ Montre, mode discret',
+                detail:
+                  'La liaison est annoncee comme une reconnaissance vocale et non comme un appel : la plupart des montres gardent alors leur ecran noir. Toutes ne l acceptent pas.',
+              },
+              {
+                valeur: 'montre',
+                titre: '⌚ Montre, appel virtuel',
+                detail:
+                  'Liaison mains libres classique. Fonctionne partout, mais la montre allume son ecran et affiche une icone d appel.',
+              },
+              {
+                valeur: 'telephone',
+                titre: '📱 Micro du telephone',
+                detail:
+                  'Rien ne s allume sur la montre, et la qualite est meilleure : 44,1 kHz contre 16 kHz au mieux en Bluetooth.',
+              },
+            ]}
           />
-          <Texte doux>
-            Cette option bascule le telephone en mode communication et ouvre la liaison audio
-            Bluetooth, comme pendant un appel. Decochee, c est le micro du telephone qui enregistre.
-          </Texte>
         </Carte>
 
         <View style={{ marginTop: 16 }}>

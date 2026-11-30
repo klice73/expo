@@ -26,10 +26,20 @@ export type EvenementStatut = {
   message: string;
 };
 
+/**
+ * - `telephone` : micro de l appareil, 44,1 kHz, rien ne s allume sur la montre.
+ * - `montre` : liaison mains libres classique. La montre la voit comme un appel
+ *   et allume son ecran.
+ * - `montre_discret` : meme liaison, annoncee comme une reconnaissance vocale.
+ *   Beaucoup d appareils n allument alors pas leur ecran, mais c est leur
+ *   micrologiciel qui decide : toutes les montres ne l acceptent pas.
+ */
+export type SourceCapture = 'telephone' | 'montre' | 'montre_discret';
+
 export type DebutCapture = {
   chemin: string;
   frequence: number;
-  source: 'communication' | 'micro' | string;
+  source: SourceCapture;
   viaBluetooth: boolean;
   /** Instant de debut, ISO 8601 avec decalage horaire. */
   debut: string;
@@ -70,7 +80,7 @@ type Evenements = {
 
 declare class ModuleMicroMontre extends NativeModule<Evenements> {
   listerEntrees(): Promise<EtatEntrees>;
-  demarrer(gainDb: number, appelVirtuel: boolean): Promise<DebutCapture>;
+  demarrer(gainDb: number, source: SourceCapture): Promise<DebutCapture>;
   reglerGain(gainDb: number): Promise<number>;
   arreter(): Promise<FinCapture>;
   supprimer(chemin: string): Promise<boolean>;
