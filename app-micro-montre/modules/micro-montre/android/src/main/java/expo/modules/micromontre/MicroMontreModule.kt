@@ -299,21 +299,36 @@ class MicroMontreModule : Module() {
   /** Arrete tout proprement et retourne la duree enregistree en millisecondes. */
   private fun arreterTout(): Long {
     if (!enCours && enregistreur == null) return 0
+    val micro = enregistreur
+
+    // L ordre compte. AudioRecord.read() est bloquant et ne revient que lorsque
+    // son tampon est plein ; sur une liaison Bluetooth qui se degrade, cela peut
+    // durer indefiniment. Appeler stop() EN PREMIER le fait revenir tout de suite.
+    // Signaler la fin de boucle avant d arreter la capture laisserait le fil
+    // bloque, et l arret n aboutirait jamais.
+    try {
+      if (micro != null && micro.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+        micro.stop()
+      }
+    } catch (_: IllegalStateException) {
+      // La capture etait deja arretee.
+    }
+
     enCours = false
     try {
-      fil?.join(1500)
+      fil?.join(DELAI_ARRET_MS)
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
     }
+    val filEncoreVivant = fil?.isAlive == true
     fil = null
 
-    enregistreur?.let { micro ->
-      try {
-        if (micro.recordingState == AudioRecord.RECORDSTATE_RECORDING) micro.stop()
-      } catch (_: IllegalStateException) {
-        // L enregistrement etait deja arrete.
-      }
-      micro.release()
+    // Liberer pendant qu un fil lit encore ferait planter la couche native :
+    // en cas de fil recalcitrant, on prefere abandonner l objet au ramasse-miettes.
+    if (!filEncoreVivant) {
+      micro?.release()
+    } else {
+      envoyerStatut("arret_partiel", "La capture a ete arretee sans attendre la fin du fil.")
     }
     enregistreur = null
 
@@ -463,6 +478,7 @@ class MicroMontreModule : Module() {
     const val EVENEMENT_STATUT = "onStatut"
     const val INTERVALLE_NIVEAU_MS = 80L
     const val DELAI_SCO_MS = 4000L
-    const val LOGICIEL = "Micro Montre 1.1"
+    const val DELAI_ARRET_MS = 2000L
+    const val LOGICIEL = "Micro Montre 1.2"
   }
 }
