@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
@@ -13,6 +14,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -214,6 +217,7 @@ class MicroMontreModule : Module() {
       // L empreinte est calculee sur le fichier definitif : toute modification
       // ulterieure, meme d un seul octet, la change.
       val empreinte = empreinte(fichier)
+      val cheminPublic = copierVersTelechargements(fichier)
       val entree = mapOf(
         "chemin" to fichier.absolutePath,
         "nom" to fichier.name,
@@ -224,7 +228,8 @@ class MicroMontreModule : Module() {
         "sha256" to empreinte,
         "gainDb" to gain,
         "appareil" to "${Build.MANUFACTURER} ${Build.MODEL}",
-        "android" to Build.VERSION.RELEASE
+        "android" to Build.VERSION.RELEASE,
+        "cheminPublic" to cheminPublic
       )
       ecrireJournal(fichier, entree)
       entree
@@ -236,6 +241,7 @@ class MicroMontreModule : Module() {
       if (!fichier.canonicalPath.startsWith(dossierAutorise)) {
         throw CodedException("Chemin hors du dossier des enregistrements.")
       }
+      supprimerCopiePublique(fichier.name)
       journalDe(fichier).delete()
       fichier.delete()
     }
@@ -256,7 +262,8 @@ class MicroMontreModule : Module() {
           "dureeMs" to (journal?.optLong("dureeMs") ?: 0L),
           "sha256" to (journal?.optString("sha256") ?: ""),
           "gainDb" to (journal?.optDouble("gainDb") ?: 0.0),
-          "appareil" to (journal?.optString("appareil") ?: "")
+          "appareil" to (journal?.optString("appareil") ?: ""),
+          "cheminPublic" to (journal?.optString("cheminPublic") ?: "")
         )
       }
     }
@@ -522,6 +529,68 @@ class MicroMontreModule : Module() {
     sendEvent(EVENEMENT_STATUT, mapOf("code" to code, "message" to message))
   }
 
+  /**
+   * Depose une copie de l enregistrement dans Telechargements/MicroMontre.
+   *
+   * L original reste dans l espace prive de l application : c est lui que la
+   * liste, la lecture et le calcul d empreinte utilisent. La copie publique sert
+   * a consulter les fichiers depuis un gestionnaire de fichiers et a les
+   * conserver si l application est desinstallee.
+   *
+   * Passe par MediaStore, qui n exige aucune permission de stockage depuis
+   * Android 10. Retourne le chemin lisible, ou une chaine vide en cas d echec.
+   */
+  private fun copierVersTelechargements(fichier: File): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      envoyerStatut("copie_publique", "Copie publique indisponible avant Android 10.")
+      return ""
+    }
+    return try {
+      val resolveur = contexte.contentResolver
+      val valeurs = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, fichier.name)
+        put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+        put(
+          MediaStore.MediaColumns.RELATIVE_PATH,
+          Environment.DIRECTORY_DOWNLOADS + "/" + DOSSIER_PUBLIC
+        )
+        // Tant que IS_PENDING vaut 1, le fichier reste invisible aux autres
+        // applications : elles ne verront jamais une copie a moitie ecrite.
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val uri = resolveur.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valeurs)
+        ?: return ""
+
+      resolveur.openOutputStream(uri)?.use { sortie ->
+        fichier.inputStream().use { entree -> entree.copyTo(sortie) }
+      }
+
+      val fin = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+      resolveur.update(uri, fin, null, null)
+
+      "Telechargements/$DOSSIER_PUBLIC/${fichier.name}"
+    } catch (erreur: Throwable) {
+      envoyerStatut(
+        "copie_publique",
+        "Copie dans Telechargements impossible : ${erreur.message}"
+      )
+      ""
+    }
+  }
+
+  private fun supprimerCopiePublique(nom: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    try {
+      contexte.contentResolver.delete(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+        arrayOf(nom)
+      )
+    } catch (_: Throwable) {
+      // La copie publique restera ; l original prive est bien supprime.
+    }
+  }
+
   /** Date locale au format ISO 8601 avec decalage horaire, ex : 2026-11-29T16:47:03-05:00 */
   private fun horodatage(millis: Long): String {
     if (millis <= 0) return ""
@@ -588,6 +657,7 @@ class MicroMontreModule : Module() {
     const val DELAI_SCO_MS = 4000L
     const val DELAI_ARRET_MS = 2000L
     const val DELAI_PROFIL_MS = 3000L
-    const val LOGICIEL = "Micro Montre 1.2"
+    const val LOGICIEL = "Micro Montre 1.3"
+    const val DOSSIER_PUBLIC = "MicroMontre"
   }
 }

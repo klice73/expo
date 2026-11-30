@@ -58,6 +58,8 @@ export type FinCapture = {
   gainDb: number;
   appareil: string;
   android: string;
+  /** Emplacement de la copie publique, vide si elle n a pas pu etre ecrite. */
+  cheminPublic: string;
 };
 
 export type FichierEnregistre = {
@@ -71,6 +73,7 @@ export type FichierEnregistre = {
   sha256: string;
   gainDb: number;
   appareil: string;
+  cheminPublic: string;
 };
 
 type Evenements = {

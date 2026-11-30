@@ -103,7 +103,8 @@ export default function EcranPrincipal() {
         const fin = await MicroMontre.arreter();
         setStatut(
           `Enregistrement termine : ${formatDuree(fin.dureeMs)}. ` +
-            `Empreinte ${fin.sha256.slice(0, 16)}...`
+            `Empreinte ${fin.sha256.slice(0, 16)}... ` +
+            (fin.cheminPublic ? `Copie dans ${fin.cheminPublic}` : 'Copie publique non ecrite.')
         );
         await rafraichir();
       } else {
@@ -370,6 +371,9 @@ export default function EcranPrincipal() {
                 {fichier.dureeMs ? ` · ${formatDuree(fichier.dureeMs)}` : ''} ·{' '}
                 {formatTaille(fichier.octets)}
               </Text>
+              {fichier.cheminPublic ? (
+                <Text style={st.info}>📁 {fichier.cheminPublic}</Text>
+              ) : null}
               {fichier.sha256 ? (
                 <Pressable onPress={() => copierEmpreinte(fichier)}>
                   <Text style={st.empreinte} numberOfLines={2}>
