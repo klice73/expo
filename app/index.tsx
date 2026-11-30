@@ -1,6 +1,6 @@
 import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
@@ -32,12 +32,11 @@ export default function EcranPrincipal() {
   const [gainDb, setGainDb] = useState(20);
   const [appelVirtuel, setAppelVirtuel] = useState(true);
   const [enregistre, setEnregistre] = useState(false);
-  const [niveau, setNiveau] = useState(0);
-  const [ecrete, setEcrete] = useState(false);
-  const [duree, setDuree] = useState(0);
+  const [mesure, setMesure] = useState({ niveau: 0, ecrete: false, duree: 0 });
   const [statut, setStatut] = useState('');
   const [fichiers, setFichiers] = useState<FichierEnregistre[]>([]);
   const lecteur = useRef<AudioPlayer | null>(null);
+  const [enLecture, setEnLecture] = useState<string | null>(null);
 
   const rafraichir = useCallback(async () => {
     if (!MicroMontre) return;
@@ -66,9 +65,11 @@ export default function EcranPrincipal() {
   useEffect(() => {
     if (!MicroMontre) return;
     const niveaux = MicroMontre.addListener('onNiveau', (evenement) => {
-      setNiveau(evenement.niveau);
-      setEcrete(evenement.ecrete);
-      setDuree(evenement.dureeMs);
+      setMesure({
+        niveau: evenement.niveau,
+        ecrete: evenement.ecrete,
+        duree: evenement.dureeMs,
+      });
     });
     const statuts = MicroMontre.addListener('onStatut', (evenement) => {
       setStatut(evenement.message);
@@ -89,10 +90,13 @@ export default function EcranPrincipal() {
     if (!MicroMontre) return;
     try {
       if (enregistre) {
-        const fin = await MicroMontre.arreter();
+        // L interface repond tout de suite : la fermeture du fichier et le calcul
+        // de l empreinte prennent un instant, l utilisateur ne doit pas attendre
+        // devant un bouton qui semble mort.
         setEnregistre(false);
-        setNiveau(0);
-        setEcrete(false);
+        setMesure({ niveau: 0, ecrete: false, duree: 0 });
+        setStatut('Arret en cours...');
+        const fin = await MicroMontre.arreter();
         setStatut(
           `Enregistrement termine : ${formatDuree(fin.dureeMs)}. ` +
             `Empreinte ${fin.sha256.slice(0, 16)}...`
@@ -103,7 +107,7 @@ export default function EcranPrincipal() {
           Alert.alert('Micro refuse', 'Autorise l acces au micro dans les reglages Android.');
           return;
         }
-        setDuree(0);
+        setMesure({ niveau: 0, ecrete: false, duree: 0 });
         const debut = await MicroMontre.demarrer(gainDb, appelVirtuel);
         setEnregistre(true);
         setStatut(
@@ -132,12 +136,42 @@ export default function EcranPrincipal() {
   async function lire(fichier: FichierEnregistre) {
     try {
       lecteur.current?.remove();
+      lecteur.current = null;
+
+      // Apres un enregistrement, le telephone peut encore router le son vers le
+      // canal de communication : sans ce reglage la lecture reste muette.
+      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' });
+
       const joueur = createAudioPlayer({ uri: `file://${fichier.chemin}` });
       lecteur.current = joueur;
-      joueur.play();
+      setEnLecture(fichier.chemin);
+
+      let demarre = false;
+      const lancer = () => {
+        if (demarre || lecteur.current !== joueur) return;
+        demarre = true;
+        joueur.play();
+      };
+
+      joueur.addListener('playbackStatusUpdate', (statut) => {
+        if (lecteur.current !== joueur) return;
+        // Le chargement est asynchrone : appeler play() avant qu il soit termine
+        // ne produit rien du tout. On attend que le lecteur se declare pret.
+        if (statut.isLoaded) lancer();
+        if (statut.didJustFinish) arreterLecture();
+      });
+
+      if (joueur.isLoaded) lancer();
     } catch (erreur) {
+      setEnLecture(null);
       Alert.alert('Lecture impossible', String(erreur));
     }
+  }
+
+  function arreterLecture() {
+    lecteur.current?.remove();
+    lecteur.current = null;
+    setEnLecture(null);
   }
 
   async function copierEmpreinte(fichier: FichierEnregistre) {
@@ -167,6 +201,7 @@ export default function EcranPrincipal() {
         text: 'Supprimer',
         style: 'destructive',
         onPress: async () => {
+          if (enLecture === fichier.chemin) arreterLecture();
           await MicroMontre?.supprimer(fichier.chemin);
           await rafraichir();
         },
@@ -231,10 +266,12 @@ export default function EcranPrincipal() {
 
         <Carte>
           <Titre>Niveau du son</Titre>
-          <BarreNiveau niveau={niveau} ecrete={ecrete} />
+          <BarreNiveau niveau={mesure.niveau} ecrete={mesure.ecrete} />
           <View style={st.ligneInfo}>
-            <Text style={st.info}>{ecrete ? 'Saturation : baisse l amplification' : ' '}</Text>
-            <Text style={st.chrono}>{formatDuree(duree)}</Text>
+            <Text style={st.info}>
+              {mesure.ecrete ? 'Saturation : baisse l amplification' : ' '}
+            </Text>
+            <Text style={st.chrono}>{formatDuree(mesure.duree)}</Text>
           </View>
         </Carte>
 
@@ -319,7 +356,14 @@ export default function EcranPrincipal() {
               ) : null}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                 <View style={{ flex: 1 }}>
-                  <Bouton titre="Ecouter" variante="secondaire" petit onPress={() => lire(fichier)} />
+                  <Bouton
+                    titre={enLecture === fichier.chemin ? 'Arreter' : 'Ecouter'}
+                    variante="secondaire"
+                    petit
+                    onPress={() =>
+                      enLecture === fichier.chemin ? arreterLecture() : lire(fichier)
+                    }
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Bouton titre="Partager" variante="secondaire" petit onPress={() => partager(fichier)} />
